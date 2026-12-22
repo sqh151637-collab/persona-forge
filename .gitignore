@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / frontend tooling (if added later)
+node_modules/
+
+# Runtime data, secrets, profiles & logs
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.key
+.persona-forge/
+logs/
+*.log
+user-data-dirs/
+
+# Local screenshots / temporary artifacts
+*.png
+*.jpg
+docs-preview-ui.png
+.DS_Store

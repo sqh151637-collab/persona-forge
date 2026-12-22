@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>persona-forge — Consistency-First Browser Orchestrator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">PF</div>
+        <div>
+          <div class="brand-title">persona-forge</div>
+          <div class="brand-sub">Consistency-First Fingerprint Browser Orchestrator</div>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <div id="engine-pills" class="engine-pills"></div>
+        <span id="security-pill" class="pill pill-neutral">127.0.0.1</span>
+        <button id="btn-new-profile" class="btn btn-primary">+ New Profile</button>
+      </div>
+    </header>
+
+    <section class="kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Profiles</div>
+        <div id="kpi-total" class="kpi-value">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Running Sessions</div>
+        <div id="kpi-running" class="kpi-value kpi-emerald">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Launch-Ready (Pass)</div>
+        <div id="kpi-pass" class="kpi-value">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Consistency Blocked</div>
+        <div id="kpi-blocked" class="kpi-value kpi-crimson">0</div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="panel panel-list">
+        <div class="panel-header">
+          <h2>Profiles</h2>
+          <div class="panel-actions">
+            <input id="search-input" class="input input-sm" type="search" placeholder="Filter by name, seed, or OS..." />
+            <button id="btn-refresh" class="btn btn-ghost btn-sm">Refresh</button>
+          </div>
+        </div>
+        <div id="profile-list" class="profile-list"></div>
+      </section>
+
+      <aside class="panel panel-detail">
+        <div id="detail-empty" class="empty-state">
+          <div class="empty-title">Select a profile to inspect</div>
+          <div class="empty-sub">View its declarative identity, 12-rule explainable consistency report, and fail-closed proxy relay settings.</div>
+        </div>
+
+        <div id="detail-content" class="detail-content hidden">
+          <div class="detail-header">
+            <div>
+              <div class="detail-title-row">
+                <h2 id="detail-name">—</h2>
+                <span id="detail-runtime-pill" class="pill pill-neutral">Stopped</span>
+              </div>
+              <div id="detail-meta" class="detail-meta">—</div>
+            </div>
+            <div class="detail-actions">
+              <button id="btn-launch" class="btn btn-primary btn-sm">Launch</button>
+              <button id="btn-stop" class="btn btn-outline btn-sm hidden">Stop</button>
+              <button id="btn-revalidate" class="btn btn-ghost btn-sm">Re-Validate</button>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <button class="tab active" data-tab="consistency">Consistency Rules</button>
+            <button class="tab" data-tab="identity">Identity YAML</button>
+            <button class="tab" data-tab="proxy">Proxy &amp; GeoIP</button>
+          </div>
+
+          <div id="tab-consistency" class="tab-pane active">
+            <div id="validation-banner" class="validation-banner"></div>
+            <div id="rules-list" class="rules-list"></div>
+          </div>
+
+          <div id="tab-identity" class="tab-pane">
+            <div id="identity-grid" class="kv-grid"></div>
+            <div class="yaml-block-header">Declarative <code>identity.yaml</code></div>
+            <pre id="identity-yaml" class="code-box"></pre>
+          </div>
+
+          <div id="tab-proxy" class="tab-pane">
+            <form id="proxy-form" class="form-grid">
+              <label class="checkbox-row full">
+                <input type="checkbox" id="px-enabled" />
+                <span>Enable Fail-Closed Local Proxy Relay (<code>127.0.0.1:&lt;port&gt;</code>)</span>
+              </label>
+              <label>
+                <span>Scheme</span>
+                <select id="px-scheme" class="input">
+                  <option value="http">HTTP</option>
+                  <option value="https">HTTPS</option>
+                  <option value="socks5">SOCKS5</option>
+                  <option value="socks5h">SOCKS5H</option>
+                </select>
+              </label>
+              <label>
+                <span>Upstream Host</span>
+                <input id="px-host" class="input" placeholder="127.0.0.1 or proxy.example.com" />
+              </label>
+              <label>
+                <span>Port</span>
+                <input id="px-port" class="input" type="number" min="0" max="65535" placeholder="8080" />
+              </label>
+              <label>
+                <span>Username (optional)</span>
+                <input id="px-user" class="input" autocomplete="off" />
+              </label>
+              <label class="full">
+                <span>Password (encrypted at rest; leave blank to keep existing)</span>
+                <input id="px-pass" class="input" type="password" autocomplete="new-password" placeholder="••••••••" />
+              </label>
+              <div class="form-actions full">
+                <button type="submit" class="btn btn-primary btn-sm">Save Proxy</button>
+                <button type="button" id="btn-probe-proxy" class="btn btn-outline btn-sm">Probe Exit IP &amp; GeoIP</button>
+              </div>
+            </form>
+            <div id="geoip-card" class="geoip-card hidden"></div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Create Profile Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create Profile (Deterministic Seed)</h3>
+        <button id="btn-close-modal" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+      <form id="create-form" class="form-grid">
+        <label class="full">
+          <span>Profile Name</span>
+          <input id="cr-name" class="input" required placeholder="e.g. us-research-01" />
+        </label>
+        <label>
+          <span>Deterministic Seed</span>
+          <input id="cr-seed" class="input" placeholder="auto-generated if empty" />
+        </label>
+        <label>
+          <span>Target OS</span>
+          <select id="cr-os" class="input">
+            <option value="windows">Windows</option>
+            <option value="macos">macOS</option>
+            <option value="linux">Linux</option>
+          </select>
+        </label>
+        <label>
+          <span>Timezone</span>
+          <input id="cr-tz" class="input" placeholder="America/New_York" value="America/New_York" />
+        </label>
+        <label>
+          <span>Locale</span>
+          <input id="cr-locale" class="input" placeholder="en-US" value="en-US" />
+        </label>
+        <label class="full">
+          <span>Engine Adapter</span>
+          <select id="cr-engine" class="input">
+            <option value="camoucat">Camoucat (Firefox, MPL-2.0)</option>
+          </select>
+        </label>
+        <div class="form-actions full">
+          <button type="button" id="btn-cancel-modal" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

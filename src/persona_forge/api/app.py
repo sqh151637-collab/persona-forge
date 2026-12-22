@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import hmac
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from persona_forge import __version__
+from persona_forge.config import AppConfig, is_loopback_host
+from persona_forge.manager import LaunchBlockedError, ProfileManager
+from persona_forge.models import (
+    LaunchRequest,
+    ProfileCreateRequest,
+    ProfileUpdateRequest,
+    SeedGenerateRequest,
+)
+
+logger = logging.getLogger("persona_forge.api")
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def create_app(config: AppConfig) -> FastAPI:
+    config.validate_network_security()
+    manager = ProfileManager(config=config)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        logger.info(
+            "persona-forge v%s listening on %s:%d (token_auth=%s)",
+            __version__,
+            config.host,
+            config.port,
+            bool(config.api_token),
+        )
+        try:
+            yield
+        finally:
+            await manager.shutdown()
+
+    app = FastAPI(
+        title="persona-forge",
+        version=__version__,
+        description="Consistency-first open-source fingerprint browser orchestration platform",
+        lifespan=lifespan,
+    )
+    app.state.manager = manager
+    app.state.config = config
+
+    @app.middleware("http")
+    async def token_auth_middleware(request: Request, call_next):
+        if config.api_token and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            auth_header = request.headers.get("authorization", "")
+            token_header = request.headers.get("x-api-token", "")
+            presented = ""
+            if auth_header.lower().startswith("bearer "):
+                presented = auth_header[7:].strip()
+            elif token_header:
+                presented = token_header.strip()
+            if not presented or not hmac.compare_digest(presented, config.api_token):
+                return JSONResponse(status_code=401, content={"detail": "Unauthorized: valid API token required"})
+        return await call_next(request)
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def index():
+        return FileResponse(str(STATIC_DIR / "index.html"))
+
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "version": __version__,
+            "host": config.host,
+            "port": config.port,
+            "loopback_only": is_loopback_host(config.host),
+            "token_required": bool(config.api_token),
+        }
+
+    @app.get("/api/engines")
+    async def list_engines() -> dict[str, Any]:
+        return {"engines": [e.to_dict() for e in manager.registry.list_statuses()]}
+
+    @app.post("/api/profiles/preview-seed")
+    async def preview_seed(req: SeedGenerateRequest) -> dict[str, Any]:
+        identity_dict, report = manager.preview_seed(req)
+        return {"identity": identity_dict, "validation": report.model_dump(mode="json")}
+
+    @app.get("/api/profiles")
+    async def list_profiles() -> dict[str, Any]:
+        profiles = manager.list_profiles()
+        return {"profiles": [p.model_dump(mode="json") for p in profiles]}
+
+    @app.post("/api/profiles", status_code=201)
+    async def create_profile(req: ProfileCreateRequest) -> dict[str, Any]:
+        rec = manager.create_profile(req)
+        return {
+            "profile": rec.model_dump(mode="json"),
+            "identity_yaml": manager.get_identity_yaml(rec.id),
+        }
+
+    @app.get("/api/profiles/{profile_id}")
+    async def get_profile(profile_id: str) -> dict[str, Any]:
+        rec = manager.get_profile(profile_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return {
+            "profile": rec.model_dump(mode="json"),
+            "identity_yaml": manager.get_identity_yaml(rec.id),
+        }
+
+    @app.put("/api/profiles/{profile_id}")
+    async def update_profile(profile_id: str, req: ProfileUpdateRequest) -> dict[str, Any]:
+        try:
+            rec = manager.update_profile(profile_id, req)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return {
+            "profile": rec.model_dump(mode="json"),
+            "identity_yaml": manager.get_identity_yaml(rec.id),
+        }
+
+    @app.delete("/api/profiles/{profile_id}")
+    async def delete_profile(profile_id: str) -> dict[str, Any]:
+        deleted = await manager.delete_profile(profile_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return {"deleted": True, "profile_id": profile_id}
+
+    @app.post("/api/profiles/{profile_id}/validate")
+    async def validate_profile(profile_id: str) -> dict[str, Any]:
+        try:
+            report = manager.validate_profile(profile_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return {"validation": report.model_dump(mode="json")}
+
+    @app.post("/api/profiles/{profile_id}/probe-proxy")
+    async def probe_proxy(profile_id: str) -> dict[str, Any]:
+        try:
+            geoip = await manager.probe_proxy(profile_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        rec = manager.get_profile(profile_id)
+        return {
+            "geoip": geoip.model_dump(mode="json"),
+            "validation": rec.validation.model_dump(mode="json") if rec and rec.validation else None,
+        }
+
+    @app.post("/api/profiles/{profile_id}/launch")
+    async def launch_profile(profile_id: str, req: LaunchRequest | None = None) -> dict[str, Any]:
+        body = req or LaunchRequest()
+        try:
+            rec = await manager.launch_profile(
+                profile_id,
+                headless=body.headless,
+                start_url=body.start_url,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        except LaunchBlockedError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": str(exc),
+                    "validation": exc.report.model_dump(mode="json"),
+                },
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Launch failed: {type(exc).__name__}: {exc}")
+        return {"profile": rec.model_dump(mode="json")}
+
+    @app.post("/api/profiles/{profile_id}/stop")
+    async def stop_profile(profile_id: str) -> dict[str, Any]:
+        try:
+            rec = await manager.stop_profile(profile_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return {"profile": rec.model_dump(mode="json")}
+
+    return app
