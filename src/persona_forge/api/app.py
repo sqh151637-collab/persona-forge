@@ -6,14 +6,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from persona_forge import __version__
+from persona_forge.audit.page import AUDIT_HTML, AUDIT_IFRAME_HTML, AUDIT_WORKER_JS
 from persona_forge.config import AppConfig, is_loopback_host
+from persona_forge.display.server_mode import server_mode_capabilities
 from persona_forge.manager import LaunchBlockedError, ProfileManager
 from persona_forge.models import (
+    AuditRunRequest,
+    CookieFormat,
+    CookieImportRequest,
     LaunchRequest,
     ProfileCreateRequest,
     ProfileUpdateRequest,
@@ -53,7 +58,7 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.middleware("http")
     async def token_auth_middleware(request: Request, call_next):
-        if config.api_token and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        if config.api_token and request.url.path.startswith("/api/") and request.url.path not in ("/api/health", "/api/audit/page"):
             auth_header = request.headers.get("authorization", "")
             token_header = request.headers.get("x-api-token", "")
             presented = ""
@@ -72,6 +77,20 @@ def create_app(config: AppConfig) -> FastAPI:
     async def index():
         return FileResponse(str(STATIC_DIR / "index.html"))
 
+    # Built-in reproducible local audit page + Worker/iframe endpoints
+    @app.get("/audit", include_in_schema=False)
+    @app.get("/api/audit/page", include_in_schema=False)
+    async def audit_page():
+        return HTMLResponse(AUDIT_HTML)
+
+    @app.get("/audit/frame", include_in_schema=False)
+    async def audit_frame():
+        return HTMLResponse(AUDIT_IFRAME_HTML)
+
+    @app.get("/audit/worker.js", include_in_schema=False)
+    async def audit_worker():
+        return PlainTextResponse(AUDIT_WORKER_JS, media_type="application/javascript")
+
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
         return {
@@ -81,6 +100,7 @@ def create_app(config: AppConfig) -> FastAPI:
             "port": config.port,
             "loopback_only": is_loopback_host(config.host),
             "token_required": bool(config.api_token),
+            "server_mode": server_mode_capabilities(),
         }
 
     @app.get("/api/engines")
@@ -113,6 +133,7 @@ def create_app(config: AppConfig) -> FastAPI:
         return {
             "profile": rec.model_dump(mode="json"),
             "identity_yaml": manager.get_identity_yaml(rec.id),
+            "latest_audit": manager.get_latest_audit(profile_id),
         }
 
     @app.put("/api/profiles/{profile_id}")
@@ -160,6 +181,7 @@ def create_app(config: AppConfig) -> FastAPI:
             rec = await manager.launch_profile(
                 profile_id,
                 headless=body.headless,
+                mode=body.mode,
                 start_url=body.start_url,
             )
         except KeyError:
@@ -183,5 +205,60 @@ def create_app(config: AppConfig) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail="Profile not found")
         return {"profile": rec.model_dump(mode="json")}
+
+    # Phase 2: Local Audit & JSON Report endpoints
+    @app.post("/api/profiles/{profile_id}/audit")
+    async def run_profile_audit(profile_id: str, req: AuditRunRequest | None = None) -> dict[str, Any]:
+        body = req or AuditRunRequest()
+        try:
+            report = await manager.run_audit(profile_id, compare_restart=body.compare_restart)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        except LaunchBlockedError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"detail": str(exc), "validation": exc.report.model_dump(mode="json")},
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Audit failed: {type(exc).__name__}: {exc}")
+        return {"audit": report}
+
+    @app.get("/api/profiles/{profile_id}/audits")
+    async def list_profile_audits(profile_id: str) -> dict[str, Any]:
+        try:
+            audits = manager.list_audits(profile_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return {"audits": audits}
+
+    @app.get("/api/profiles/{profile_id}/audits/latest")
+    async def latest_profile_audit(profile_id: str) -> dict[str, Any]:
+        try:
+            audit = manager.get_latest_audit(profile_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        if audit is None:
+            raise HTTPException(status_code=404, detail="No audit report found for this profile")
+        return {"audit": audit}
+
+    # Phase 2: Cookie Import / Export endpoints
+    @app.get("/api/profiles/{profile_id}/cookies")
+    async def export_profile_cookies(
+        profile_id: str,
+        format: CookieFormat = Query(default="json"),
+    ) -> dict[str, Any]:
+        try:
+            return await manager.export_cookies(profile_id, fmt=format)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+
+    @app.post("/api/profiles/{profile_id}/cookies/import")
+    async def import_profile_cookies(profile_id: str, req: CookieImportRequest) -> dict[str, Any]:
+        try:
+            return await manager.import_cookies(profile_id, fmt=req.format, data=req.data)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     return app

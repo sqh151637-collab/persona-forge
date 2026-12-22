@@ -15,6 +15,8 @@ EngineName = Literal["camoucat", "clearcote"]
 RuleStatus = Literal["pass", "warn", "block"]
 WebRTCPolicy = Literal["disabled", "disable_non_proxied_udp", "allow_all"]
 ProxyScheme = Literal["http", "https", "socks5", "socks5h"]
+LaunchMode = Literal["local", "server"]
+CookieFormat = Literal["json", "netscape"]
 
 
 class BrandVersion(BaseModel):
@@ -133,8 +135,12 @@ class ValidationReport(BaseModel):
 class RuntimeState(BaseModel):
     status: Literal["stopped", "running", "error"] = "stopped"
     engine: str | None = None
+    mode: LaunchMode = "local"
     relay_host: str | None = None
     relay_port: int | None = None
+    display: str | None = None
+    novnc_port: int | None = None
+    novnc_url: str | None = None
     headless: bool = True
     started_at: str | None = None
     last_error: str | None = None
@@ -185,4 +191,14 @@ class ProfileUpdateRequest(BaseModel):
 
 class LaunchRequest(BaseModel):
     headless: bool = True
+    mode: LaunchMode = "local"
     start_url: str | None = None
+
+
+class AuditRunRequest(BaseModel):
+    compare_restart: bool = False
+
+
+class CookieImportRequest(BaseModel):
+    format: CookieFormat = "json"
+    data: Any

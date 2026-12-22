@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import platform as py_platform
 from typing import Any
 
 from persona_forge.engines.base import (
@@ -56,6 +58,7 @@ class CamoucatAdapter(EngineAdapter):
     supported_arches = ("linux/x86_64", "linux/arm64")
 
     def status(self) -> EngineStatus:
+        arch = f"{py_platform.system().lower()}/{py_platform.machine().lower()}"
         try:
             from camoucat.pkgman import camoucat_path, installed_verstr
 
@@ -74,6 +77,7 @@ class CamoucatAdapter(EngineAdapter):
                 available=True,
                 installed_path=path,
                 version=ver,
+                arch=arch,
                 note="Ready (Firefox anti-detect engine with native C++ fingerprint hooks).",
             )
         except Exception as exc:
@@ -84,8 +88,16 @@ class CamoucatAdapter(EngineAdapter):
                 license_name=self.license_name,
                 supported_arches=self.supported_arches,
                 available=False,
-                note=f"Not installed or unavailable ({type(exc).__name__}). Run 'python -m camoucat fetch'.",
+                arch=arch,
+                note=f"Not installed or unavailable ({type(exc).__name__}). Run './persona-forge engines install camoucat'.",
             )
+
+    def install(self) -> EngineStatus:
+        import subprocess
+        import sys
+
+        subprocess.run([sys.executable, "-m", "camoucat", "fetch"], check=True)
+        return self.status()
 
     async def launch(self, req: EngineLaunchRequest) -> LaunchedSession:
         from camoucat import AsyncCamoucat
@@ -93,7 +105,6 @@ class CamoucatAdapter(EngineAdapter):
         req.user_data_dir.mkdir(parents=True, exist_ok=True)
         config = _build_camoucat_config(req.identity)
 
-        # Enforce WebRTC non-proxied UDP blocking unless explicitly set to allow_all
         block_webrtc = req.identity.webrtc_policy != "allow_all"
         firefox_user_prefs: dict[str, Any] = {
             "media.peerconnection.enabled": not block_webrtc,
@@ -105,19 +116,25 @@ class CamoucatAdapter(EngineAdapter):
             "network.proxy.no_proxies_on": "",
         }
 
+        effective_headless = False if req.display else req.headless
         kwargs: dict[str, Any] = {
             "persistent_context": True,
             "user_data_dir": str(req.user_data_dir),
-            "headless": req.headless,
+            "headless": effective_headless,
             "os": req.identity.os,
             "block_webrtc": block_webrtc,
+            "geoip": False,
+            "canvas_noise": False,
             "locale": req.identity.languages,
             "config": config,
             "firefox_user_prefs": firefox_user_prefs,
             "i_know_what_im_doing": True,
         }
+        if req.display:
+            env = dict(os.environ)
+            env["DISPLAY"] = req.display
+            kwargs["env"] = env
         if req.relay_url:
-            # Browser receives ONLY local 127.0.0.1:<port>; zero upstream credentials ever enter browser args/env
             kwargs["proxy"] = {"server": req.relay_url}
 
         cm = AsyncCamoucat(**kwargs)
@@ -130,15 +147,16 @@ class CamoucatAdapter(EngineAdapter):
                 logger.warning("Initial navigation to start_url failed for profile=%s: %s", req.profile_id, type(exc).__name__)
 
         logger.info(
-            "Launched Camoucat session for profile=%s headless=%s proxy_relay=%s",
+            "Launched Camoucat session for profile=%s headless=%s display=%s proxy_relay=%s",
             req.profile_id,
-            req.headless,
+            effective_headless,
+            req.display or "none",
             req.relay_url or "direct",
         )
         return LaunchedSession(
             profile_id=req.profile_id,
             engine_name=self.name,
-            headless=req.headless,
+            headless=effective_headless,
             context=ctx,
             handle=cm,
             relay_url=req.relay_url,

@@ -18,6 +18,7 @@ class EngineStatus:
     available: bool
     installed_path: str | None = None
     version: str | None = None
+    arch: str | None = None
     note: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,6 +31,7 @@ class EngineStatus:
             "available": self.available,
             "installed_path": self.installed_path,
             "version": self.version,
+            "arch": self.arch,
             "note": self.note,
         }
 
@@ -42,6 +44,7 @@ class EngineLaunchRequest:
     headless: bool = True
     relay_url: str | None = None
     start_url: str | None = None
+    display: str | None = None
 
 
 @dataclass
@@ -65,6 +68,10 @@ class EngineAdapter(ABC):
     @abstractmethod
     def status(self) -> EngineStatus:
         """Return availability and installation metadata for this browser engine."""
+
+    def install(self) -> EngineStatus:
+        """Optional binary installer helper for this engine."""
+        raise NotImplementedError(f"Automated install is not implemented for '{self.name}'.")
 
     @abstractmethod
     async def launch(self, req: EngineLaunchRequest) -> LaunchedSession:

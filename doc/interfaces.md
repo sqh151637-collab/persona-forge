@@ -1,86 +1,55 @@
-# Interfaces & Contracts
+# Interfaces & Contracts (v0.2)
 
-## 1. Declarative Identity Schema (`identity.yaml`)
-
-```yaml
-schema_version: "1.0"
-seed: "seed-alpha-01"
-engine: "camoucat"
-os: "windows" # windows | macos | linux
-user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0"
-platform: "Win32"
-oscpu: "Windows NT 10.0; Win64; x64"
-ua_ch:
-  platform: "Windows"
-  platform_version: "15.0.0"
-  architecture: "x86"
-  bitness: "64"
-  mobile: false
-  brands:
-    - brand: "Firefox"
-      version: "136"
-screen:
-  width: 1920
-  height: 1080
-  avail_width: 1920
-  avail_height: 1040
-  color_depth: 24
-  device_pixel_ratio: 1.0
-window:
-  outer_width: 1366
-  outer_height: 820
-  inner_width: 1350
-  inner_height: 740
-hardware:
-  concurrency: 8
-  device_memory: 8
-  max_touch_points: 0
-webgl:
-  vendor: "Google Inc. (NVIDIA)"
-  renderer: "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar"
-fonts:
-  - "Segoe UI"
-  - "Arial"
-  - "Calibri"
-  - "Consolas"
-  - "Tahoma"
-timezone: "America/New_York"
-locale: "en-US"
-languages:
-  - "en-US"
-  - "en"
-accept_language: "en-US,en;q=0.9"
-webrtc_policy: "disable_non_proxied_udp" # disabled | disable_non_proxied_udp | allow_all
-```
-
-## 2. `EngineAdapter` Interface
+## 1. `EngineAdapter` Interface
 
 ```python
 class EngineAdapter(ABC):
     name: str
+    display_name: str
     browser_family: str  # "firefox" | "chromium"
     license_name: str
     supported_arches: tuple[str, ...]
 
     def status(self) -> EngineStatus: ...
+    def install(self) -> EngineStatus: ...
     async def launch(self, req: EngineLaunchRequest) -> LaunchedSession: ...
     async def stop(self, session: LaunchedSession) -> None: ...
 ```
 
-## 3. Consistency Rule Output
+Active adapters in v0.2:
+- `camoucat` — Firefox (MPL-2.0), Linux x64 + ARM64
+- `clearcote` — Chromium (BSD-3-Clause), Linux x64 + ARM64, Windows x64, macOS ARM64
+
+## 2. Local Audit JSON Report Schema
 
 ```json
 {
-  "id": "R04_OS_GPU_WEBGL_MATCH",
-  "name": "OS vs WebGL GPU Coherence",
-  "status": "block",
-  "reason": "macOS identity cannot use Windows Direct3D11/ANGLE WebGL renderer.",
-  "details": { "os": "macos", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (... Direct3D11 ...)" }
+  "profile_id": "pf-1234abcd",
+  "engine": "camoucat",
+  "navigator": { "userAgent": "...", "platform": "...", "hardwareConcurrency": 8 },
+  "ua_ch": { "supported": true, "platform": "Windows" },
+  "screen": { "width": 1920, "height": 1080, "devicePixelRatio": 1.0 },
+  "webgl": { "unmaskedVendor": "...", "unmaskedRenderer": "..." },
+  "canvas": { "supported": true, "hash": "<sha256>" },
+  "audio": { "supported": true, "hash": "<sha256>" },
+  "fonts": { "probed": 12, "detected": ["..."] },
+  "intl": { "timeZone": "America/New_York", "locale": "en-US" },
+  "webrtc": { "non_proxied_udp_blocked": true, "host_ips_leaked": [] },
+  "worker": { "userAgent": "...", "platform": "...", "timeZone": "..." },
+  "iframe": { "userAgent": "...", "platform": "...", "timeZone": "..." },
+  "consistency": { "worker_matches": true, "iframe_matches": true, "mismatches": [] },
+  "stability_diff": { "has_baseline": true, "stable": true, "changed_fields": [] }
 }
 ```
 
-## 4. Per-Profile Local Proxy Relay Contract
+## 3. Cookie Import / Export API
 
-- **Bind address**: Strictly `127.0.0.1:<port>` (OS-assigned ephemeral port or explicit loopback port).
-- **Supported upstreams**: `http://`, `https://`, `socks5://`, `socks5h://` with optional username/password.
-- **Fail-closed guarantee**: No code path opens a socket to the target host directly; every connection dials only the configured upstream proxy host:port.
+- `GET /api/profiles/{id}/cookies?format=json|netscape`
+- `POST /api/profiles/{id}/cookies/import` with `{"format": "json"|"netscape", "data": ...}`
+
+## 4. Server Mode Launch Contract
+
+- `POST /api/profiles/{id}/launch` with `{"mode": "server"}`
+- Allocates isolated `Xvfb :N`, loopback `x11vnc`, and `websockify` serving `/usr/share/novnc`.
+- Returns `runtime.display`, `runtime.novnc_port`, and `runtime.novnc_url`.
+- `POST /api/profiles/{id}/stop` terminates all display processes cleanly.

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import sys
+from pathlib import Path
 
 import uvicorn
 
@@ -33,7 +34,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--data-dir", dest="serve_data_dir", default=None, help="Data directory override")
 
     # engines
-    sub.add_parser("engines", help="List available pluggable browser engine adapters")
+    p_eng = sub.add_parser("engines", help="List or install pluggable browser engine adapters")
+    esub = p_eng.add_subparsers(dest="engines_cmd")
+    esub.add_parser("list", help="List engine adapter statuses")
+    p_einst = esub.add_parser("install", help="Download/install an engine binary for this architecture")
+    p_einst.add_argument("engine_name", choices=["camoucat", "clearcote"])
 
     # profile
     p_prof = sub.add_parser("profile", help="Manage browser profiles")
@@ -76,7 +81,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p_launch = psub.add_parser("launch", help="Validate & launch profile (stays open until Ctrl-C)")
     p_launch.add_argument("profile_id")
     p_launch.add_argument("--headless", action="store_true", default=False)
+    p_launch.add_argument("--mode", choices=["local", "server"], default="local")
     p_launch.add_argument("--url", default=None)
+
+    p_audit = psub.add_parser("audit", help="Run built-in local fingerprint & Worker/iframe audit")
+    p_audit.add_argument("profile_id")
+    p_audit.add_argument("--compare-restart", action="store_true", default=False)
+
+    p_cexp = psub.add_parser("cookies-export", help="Export profile cookies as JSON or Netscape format")
+    p_cexp.add_argument("profile_id")
+    p_cexp.add_argument("--format", choices=["json", "netscape"], default="json")
+    p_cexp.add_argument("--out", default=None, help="Output file path (prints to stdout if omitted)")
+
+    p_cimp = psub.add_parser("cookies-import", help="Import cookies into a profile from JSON or Netscape file")
+    p_cimp.add_argument("profile_id")
+    p_cimp.add_argument("--format", choices=["json", "netscape"], default="json")
+    p_cimp.add_argument("--file", required=True, help="Path to cookie file")
 
     return parser
 
@@ -105,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
     manager = ProfileManager(config=cfg)
 
     if args.command == "engines":
+        if args.engines_cmd == "install":
+            adapter = manager.registry.get(args.engine_name)
+            st = adapter.install()
+            _print_json(st.to_dict())
+            return 0 if st.available else 1
         _print_json([e.to_dict() for e in manager.registry.list_statuses()])
         return 0
 
@@ -171,12 +196,43 @@ def main(argv: list[str] | None = None) -> int:
             res = asyncio.run(manager.probe_proxy(args.profile_id))
             _print_json(res.model_dump(mode="json"))
             return 0 if res.ok else 1
+        if pcmd == "audit":
+            try:
+                report = asyncio.run(
+                    manager.run_audit(args.profile_id, compare_restart=args.compare_restart)
+                )
+            except LaunchBlockedError as exc:
+                _print_json(exc.report.model_dump(mode="json"))
+                return 3
+            _print_json(report)
+            return 0
+        if pcmd == "cookies-export":
+            res = asyncio.run(manager.export_cookies(args.profile_id, fmt=args.format))
+            if args.out:
+                out_p = Path(args.out)
+                if args.format == "netscape":
+                    out_p.write_text(str(res["data"]), encoding="utf-8")
+                else:
+                    out_p.write_text(json.dumps(res["data"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                _print_json({"exported": res["count"], "format": args.format, "path": str(out_p)})
+            else:
+                if args.format == "netscape":
+                    print(res["data"], end="")
+                else:
+                    _print_json(res["data"])
+            return 0
+        if pcmd == "cookies-import":
+            raw_text = Path(args.file).read_text(encoding="utf-8")
+            res = asyncio.run(manager.import_cookies(args.profile_id, fmt=args.format, data=raw_text))
+            _print_json(res)
+            return 0
         if pcmd == "launch":
             async def _run() -> int:
                 try:
                     rec = await manager.launch_profile(
                         args.profile_id,
                         headless=args.headless,
+                        mode=args.mode,
                         start_url=args.url,
                     )
                     _print_json(rec.model_dump(mode="json"))

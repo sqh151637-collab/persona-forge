@@ -74,12 +74,15 @@ def scrub_value(val: Any) -> Any:
 
 class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            rendered = record.getMessage()
-        except Exception:
-            rendered = str(record.msg)
-        record.msg = secret_registry.scrub(rendered)
-        record.args = ()
+        if record.name == "uvicorn.access" and isinstance(record.args, tuple):
+            record.args = tuple(secret_registry.scrub(a) if isinstance(a, str) else a for a in record.args)
+        else:
+            try:
+                rendered = record.getMessage()
+            except Exception:
+                rendered = str(record.msg)
+            record.msg = secret_registry.scrub(rendered)
+            record.args = ()
         if record.exc_text:
             record.exc_text = secret_registry.scrub(record.exc_text)
         return True

@@ -3,6 +3,7 @@ const state = {
   engines: [],
   selectedId: null,
   selectedYaml: "",
+  selectedAudit: null,
   search: "",
 };
 
@@ -23,7 +24,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+  window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 3400);
 }
 
 function statusPillClass(status) {
@@ -54,17 +55,22 @@ async function loadAll() {
     : "Token Auth " + health.host + ":" + health.port;
   secPill.className = "pill " + (health.loopback_only ? "pill-pass" : "pill-warn");
 
+  const smPill = document.getElementById("server-mode-pill");
+  const smReady = Boolean(health.server_mode?.ready);
+  smPill.textContent = smReady ? "Xvfb + noVNC · Ready" : "Server Mode · Missing deps";
+  smPill.className = "pill " + (smReady ? "pill-pass" : "pill-neutral");
+
   state.engines = engRes.engines || [];
   document.getElementById("engine-pills").innerHTML = state.engines
     .map(
       (e) =>
         '<span class="pill ' +
-        (e.available ? "pill-pass" : "pill-neutral") +
+        (e.available ? "pill-pass" : "pill-warn") +
         '" title="' +
         escapeHtml(e.note) +
         '">' +
         escapeHtml(e.display_name) +
-        (e.available ? " · Ready" : " · Phase 2") +
+        (e.available ? " · Ready" : " · Install") +
         "</span>"
     )
     .join("");
@@ -88,10 +94,9 @@ function renderKpis() {
   const total = state.profiles.length;
   const running = state.profiles.filter((p) => p.runtime?.status === "running").length;
   const blocked = state.profiles.filter((p) => p.validation && !p.validation.can_launch).length;
-  const pass = total - blocked;
   document.getElementById("kpi-total").textContent = String(total);
   document.getElementById("kpi-running").textContent = String(running);
-  document.getElementById("kpi-pass").textContent = String(pass);
+  document.getElementById("kpi-pass").textContent = String(total - blocked);
   document.getElementById("kpi-blocked").textContent = String(blocked);
 }
 
@@ -102,6 +107,7 @@ function renderProfileList() {
     return (
       p.name.toLowerCase().includes(q) ||
       p.id.toLowerCase().includes(q) ||
+      p.engine.toLowerCase().includes(q) ||
       p.identity.os.toLowerCase().includes(q) ||
       p.identity.seed.toLowerCase().includes(q)
     );
@@ -124,55 +130,28 @@ function renderProfileList() {
           : v.block_count + " BLOCKED"
         : "UNCHECKED";
       const isRunning = p.runtime?.status === "running";
-      const proxyLabel = p.proxy?.enabled
-        ? p.proxy.scheme + "://" + p.proxy.host + ":" + p.proxy.port
-        : "Direct";
+      const runTag = isRunning
+        ? (p.runtime.mode === "server" ? "noVNC :" + p.runtime.novnc_port : "Running" + (p.runtime.relay_port ? " :" + p.runtime.relay_port : ""))
+        : "Stopped";
+      const proxyLabel = p.proxy?.enabled ? p.proxy.scheme + "://" + p.proxy.host + ":" + p.proxy.port : "Direct";
       return (
-        '<div class="profile-row ' +
-        (p.id === state.selectedId ? "selected" : "") +
-        '" data-id="' +
-        escapeHtml(p.id) +
-        '">' +
+        '<div class="profile-row ' + (p.id === state.selectedId ? "selected" : "") + '" data-id="' + escapeHtml(p.id) + '">' +
         '<div class="profile-main">' +
         '<div class="profile-name-line">' +
-        '<span class="profile-name">' +
-        escapeHtml(p.name) +
-        "</span>" +
-        '<span class="profile-id">' +
-        escapeHtml(p.id) +
-        "</span>" +
+        '<span class="profile-name">' + escapeHtml(p.name) + "</span>" +
+        '<span class="profile-id">' + escapeHtml(p.id) + "</span>" +
         "</div>" +
         '<div class="profile-sub">' +
-        "<span>OS: <b>" +
-        escapeHtml(p.identity.os) +
-        "</b></span>" +
-        "<span>Engine: <b>" +
-        escapeHtml(p.engine) +
-        "</b></span>" +
-        "<span>TZ: " +
-        escapeHtml(p.identity.timezone) +
-        "</span>" +
-        "<span>Proxy: " +
-        escapeHtml(proxyLabel) +
-        "</span>" +
-        "</div>" +
-        "</div>" +
+        "<span>Engine: <b>" + escapeHtml(p.engine) + "</b></span>" +
+        "<span>OS: <b>" + escapeHtml(p.identity.os) + "</b></span>" +
+        "<span>TZ: " + escapeHtml(p.identity.timezone) + "</span>" +
+        "<span>Proxy: " + escapeHtml(proxyLabel) + "</span>" +
+        "</div></div>" +
         '<div class="profile-right">' +
-        '<span class="pill ' +
-        statusPillClass(vStatus) +
-        '">' +
-        escapeHtml(vLabel) +
-        "</span>" +
-        (isRunning
-          ? '<span class="pill pill-pass">Running' +
-            (p.runtime.relay_port ? " :" + p.runtime.relay_port : "") +
-            "</span>"
-          : '<span class="pill pill-neutral">Stopped</span>') +
-        '<button class="btn btn-danger btn-sm btn-del" data-del="' +
-        escapeHtml(p.id) +
-        '">Delete</button>' +
-        "</div>" +
-        "</div>"
+        '<span class="pill ' + statusPillClass(vStatus) + '">' + escapeHtml(vLabel) + "</span>" +
+        '<span class="pill ' + (isRunning ? "pill-pass" : "pill-neutral") + '">' + escapeHtml(runTag) + "</span>" +
+        '<button class="btn btn-danger btn-sm btn-del" data-del="' + escapeHtml(p.id) + '">Delete</button>' +
+        "</div></div>"
       );
     })
     .join("");
@@ -196,11 +175,41 @@ function renderProfileList() {
   });
 }
 
+function renderAudit(audit) {
+  const emptyEl = document.getElementById("audit-empty");
+  const viewEl = document.getElementById("audit-view");
+  const dlBtn = document.getElementById("btn-download-audit");
+  if (!audit) {
+    emptyEl.classList.remove("hidden");
+    viewEl.classList.add("hidden");
+    dlBtn.classList.add("hidden");
+    return;
+  }
+  emptyEl.classList.add("hidden");
+  viewEl.classList.remove("hidden");
+  dlBtn.classList.remove("hidden");
+
+  const c = audit.consistency || {};
+  const stab = audit.stability_diff || {};
+  const webrtc = audit.webrtc || {};
+  const kv = [
+    ["Worker / iframe Match", (c.worker_matches ? "Worker OK" : "Worker Mismatch") + " · " + (c.iframe_matches ? "iframe OK" : "iframe Mismatch")],
+    ["Cross-Restart Stability", stab.has_baseline ? (stab.stable ? "STABLE (0 drift)" : stab.changed_fields.length + " field(s) drifted") : "Baseline captured"],
+    ["WebRTC UDP Leak Guard", webrtc.non_proxied_udp_blocked ? "Protected (0 host IPs)" : "Leak detected"],
+    ["Canvas / Audio Hash", (audit.canvas?.hash || "—").slice(0, 12) + " / " + (audit.audio?.hash || "—").slice(0, 12)],
+  ];
+  document.getElementById("audit-summary-grid").innerHTML = kv
+    .map(([k, val]) => '<div class="kv-box"><div class="kv-k">' + escapeHtml(k) + '</div><div class="kv-v">' + escapeHtml(val) + "</div></div>")
+    .join("");
+  document.getElementById("audit-json").textContent = JSON.stringify(audit, null, 2);
+}
+
 async function selectProfile(id) {
   state.selectedId = id;
   const res = await api("/api/profiles/" + id);
   const p = res.profile;
   state.selectedYaml = res.identity_yaml || "";
+  state.selectedAudit = res.latest_audit || null;
 
   document.getElementById("detail-empty").classList.add("hidden");
   document.getElementById("detail-content").classList.remove("hidden");
@@ -212,12 +221,21 @@ async function selectProfile(id) {
   const isRunning = p.runtime?.status === "running";
   const rtPill = document.getElementById("detail-runtime-pill");
   rtPill.textContent = isRunning
-    ? "Running" + (p.runtime.relay_port ? " · Relay 127.0.0.1:" + p.runtime.relay_port : "")
+    ? (p.runtime.mode === "server" ? "Server " + p.runtime.display + " · noVNC :" + p.runtime.novnc_port : "Running" + (p.runtime.relay_port ? " · Relay :" + p.runtime.relay_port : ""))
     : "Stopped";
   rtPill.className = "pill " + (isRunning ? "pill-pass" : "pill-neutral");
 
   document.getElementById("btn-launch").classList.toggle("hidden", isRunning);
+  document.getElementById("launch-mode").classList.toggle("hidden", isRunning);
   document.getElementById("btn-stop").classList.toggle("hidden", !isRunning);
+
+  const remoteBtn = document.getElementById("btn-remote-view");
+  if (isRunning && p.runtime?.novnc_url) {
+    remoteBtn.href = p.runtime.novnc_url;
+    remoteBtn.classList.remove("hidden");
+  } else {
+    remoteBtn.classList.add("hidden");
+  }
 
   // Consistency rules
   const v = p.validation;
@@ -226,31 +244,21 @@ async function selectProfile(id) {
     banner.className = "validation-banner " + v.overall_status;
     banner.textContent = v.can_launch
       ? "Launch Allowed — " + v.pass_count + " passed, " + v.warn_count + " warnings, 0 blocked."
-      : "Launch Blocked — " + v.block_count + " rule(s) failed consistency checks. Resolve before launching.";
+      : "Launch Blocked — " + v.block_count + " rule(s) failed consistency checks.";
 
     document.getElementById("rules-list").innerHTML = v.rules
       .map(
         (r) =>
-          '<div class="rule-item">' +
-          '<div class="rule-top">' +
-          '<div><span class="rule-name">' +
+          '<div class="rule-item"><div class="rule-top"><div><span class="rule-name">' +
           escapeHtml(r.name) +
-          '</span> <span class="rule-id">(' +
-          escapeHtml(r.id) +
-          ")</span></div>" +
-          '<span class="pill ' +
-          statusPillClass(r.status) +
-          '">' +
-          escapeHtml(r.status.toUpperCase()) +
-          "</span>" +
-          "</div>" +
-          '<div class="rule-reason">' +
-          escapeHtml(r.reason) +
-          "</div>" +
-          "</div>"
+          '</span> <span class="rule-id">(' + escapeHtml(r.id) + ')</span></div>' +
+          '<span class="pill ' + statusPillClass(r.status) + '">' + escapeHtml(r.status.toUpperCase()) + "</span></div>" +
+          '<div class="rule-reason">' + escapeHtml(r.reason) + "</div></div>"
       )
       .join("");
   }
+
+  renderAudit(state.selectedAudit);
 
   // Identity summary
   const idObj = p.identity;
@@ -263,14 +271,7 @@ async function selectProfile(id) {
     ["WebRTC Policy", idObj.webrtc_policy],
   ];
   document.getElementById("identity-grid").innerHTML = kv
-    .map(
-      ([k, val]) =>
-        '<div class="kv-box"><div class="kv-k">' +
-        escapeHtml(k) +
-        '</div><div class="kv-v">' +
-        escapeHtml(val) +
-        "</div></div>"
-    )
+    .map(([k, val]) => '<div class="kv-box"><div class="kv-k">' + escapeHtml(k) + '</div><div class="kv-v">' + escapeHtml(val) + "</div></div>")
     .join("");
   document.getElementById("identity-yaml").textContent = state.selectedYaml;
 
@@ -281,22 +282,13 @@ async function selectProfile(id) {
   document.getElementById("px-port").value = p.proxy?.port || "";
   document.getElementById("px-user").value = p.proxy?.username || "";
   document.getElementById("px-pass").value = "";
-  document.getElementById("px-pass").placeholder = p.proxy?.has_password
-    ? "•••••••• (stored encrypted)"
-    : "Enter password (stored encrypted)";
+  document.getElementById("px-pass").placeholder = p.proxy?.has_password ? "•••••••• (stored encrypted)" : "Enter password (stored encrypted)";
 
   const geoCard = document.getElementById("geoip-card");
   if (p.geoip) {
     geoCard.classList.remove("hidden");
     geoCard.innerHTML = p.geoip.ok
-      ? "<b>Exit IP:</b> " +
-        escapeHtml(p.geoip.exit_ip) +
-        " · <b>Location:</b> " +
-        escapeHtml([p.geoip.city, p.geoip.region, p.geoip.country_code].filter(Boolean).join(", ")) +
-        "<br/><b>Suggested TZ:</b> " +
-        escapeHtml(p.geoip.suggested_timezone || "—") +
-        " · <b>Suggested Locale:</b> " +
-        escapeHtml(p.geoip.suggested_locale || "—")
+      ? "<b>Exit IP:</b> " + escapeHtml(p.geoip.exit_ip) + " · <b>TZ:</b> " + escapeHtml(p.geoip.suggested_timezone || "—")
       : "<b>GeoIP Probe:</b> " + escapeHtml(p.geoip.error || "Unavailable");
   } else {
     geoCard.classList.add("hidden");
@@ -362,12 +354,13 @@ document.getElementById("btn-revalidate").addEventListener("click", async () => 
 
 document.getElementById("btn-launch").addEventListener("click", async () => {
   if (!state.selectedId) return;
+  const mode = document.getElementById("launch-mode").value;
   try {
     await api("/api/profiles/" + state.selectedId + "/launch", {
       method: "POST",
-      body: JSON.stringify({ headless: true }),
+      body: JSON.stringify({ headless: mode !== "server", mode }),
     });
-    toast("Browser launched");
+    toast(mode === "server" ? "Launched in Server Mode (noVNC ready)" : "Browser launched");
     await loadAll();
   } catch (err) {
     toast(err.message);
@@ -379,6 +372,62 @@ document.getElementById("btn-stop").addEventListener("click", async () => {
   await api("/api/profiles/" + state.selectedId + "/stop", { method: "POST" });
   toast("Browser stopped");
   await loadAll();
+});
+
+async function runAuditAction(compareRestart) {
+  if (!state.selectedId) return;
+  toast(compareRestart ? "Running cross-restart audit..." : "Running local audit...");
+  try {
+    const res = await api("/api/profiles/" + state.selectedId + "/audit", {
+      method: "POST",
+      body: JSON.stringify({ compare_restart: compareRestart }),
+    });
+    state.selectedAudit = res.audit;
+    renderAudit(res.audit);
+    toast("Audit completed");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+document.getElementById("btn-run-audit").addEventListener("click", () => runAuditAction(false));
+document.getElementById("btn-run-audit-restart").addEventListener("click", () => runAuditAction(true));
+document.getElementById("btn-download-audit").addEventListener("click", () => {
+  if (!state.selectedAudit) return;
+  const blob = new Blob([JSON.stringify(state.selectedAudit, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "persona-forge-audit-" + (state.selectedId || "report") + ".json";
+  a.click();
+});
+
+document.getElementById("btn-export-cookies").addEventListener("click", async () => {
+  if (!state.selectedId) return;
+  const fmt = document.getElementById("cookie-format").value;
+  try {
+    const res = await api("/api/profiles/" + state.selectedId + "/cookies?format=" + fmt);
+    document.getElementById("cookie-textarea").value =
+      fmt === "netscape" ? res.data : JSON.stringify(res.data, null, 2);
+    toast("Exported " + res.count + " cookie(s)");
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.getElementById("btn-import-cookies").addEventListener("click", async () => {
+  if (!state.selectedId) return;
+  const fmt = document.getElementById("cookie-format").value;
+  const raw = document.getElementById("cookie-textarea").value.trim();
+  if (!raw) return toast("Paste cookie data first");
+  try {
+    const res = await api("/api/profiles/" + state.selectedId + "/cookies/import", {
+      method: "POST",
+      body: JSON.stringify({ format: fmt, data: raw }),
+    });
+    toast("Imported " + res.imported + " cookie(s)");
+  } catch (err) {
+    toast(err.message);
+  }
 });
 
 document.getElementById("proxy-form").addEventListener("submit", async (e) => {
@@ -396,11 +445,8 @@ document.getElementById("proxy-form").addEventListener("submit", async (e) => {
     },
   };
   try {
-    await api("/api/profiles/" + state.selectedId, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-    toast("Proxy settings saved (password encrypted at rest)");
+    await api("/api/profiles/" + state.selectedId, { method: "PUT", body: JSON.stringify(payload) });
+    toast("Proxy settings saved (encrypted at rest)");
     await loadAll();
   } catch (err) {
     toast(err.message);

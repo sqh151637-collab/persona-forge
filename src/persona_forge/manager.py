@@ -4,16 +4,35 @@ import logging
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from persona_forge.audit.runner import (
+    LocalAuditServer,
+    compare_audit_reports,
+    list_audit_reports,
+    load_latest_audit_report,
+    save_audit_report,
+)
 from persona_forge.config import AppConfig
+from persona_forge.cookies.codec import (
+    parse_cookies_json,
+    parse_cookies_netscape,
+    read_firefox_cookies_sqlite,
+    serialize_cookies_json,
+    serialize_cookies_netscape,
+    write_firefox_cookies_sqlite,
+)
 from persona_forge.crypto import SecretBox
+from persona_forge.display.server_mode import ServerDisplayManager, ServerDisplaySession
 from persona_forge.engines.base import EngineLaunchRequest, LaunchedSession
 from persona_forge.engines.registry import EngineRegistry, default_registry
 from persona_forge.identity.generator import generate_identity
 from persona_forge.identity.validator import validate_profile_consistency
 from persona_forge.logging_setup import configure_logging, secret_registry
 from persona_forge.models import (
+    CookieFormat,
     GeoIPResult,
+    LaunchMode,
     ProfileCreateRequest,
     ProfileRecord,
     ProfileUpdateRequest,
@@ -40,10 +59,11 @@ class LaunchBlockedError(Exception):
 class ActiveProfileRuntime:
     session: LaunchedSession
     relay: LocalProxyRelay | None
+    display_session: ServerDisplaySession | None = None
 
 
 class ProfileManager:
-    """Central orchestrator for profiles, consistency validation, proxy relays, and browser engines."""
+    """Central orchestrator for profiles, consistency validation, proxy relays, server display, audits, cookies, and browser engines."""
 
     def __init__(
         self,
@@ -60,6 +80,7 @@ class ProfileManager:
         self.store = ProfileStore(config.db_path, config.profiles_dir, self.secret_box)
         self.store.reset_all_runtime_states()
         self.registry = registry or default_registry()
+        self.display_manager = ServerDisplayManager(bind_host=config.host)
         self._active: dict[str, ActiveProfileRuntime] = {}
 
     def preview_seed(self, req: SeedGenerateRequest) -> tuple[dict, ValidationReport]:
@@ -186,7 +207,6 @@ class ProfileManager:
         upstream = self._build_upstream(rec)
         res = await probe_proxy_geoip(upstream=upstream, profile_id=profile_id, probe_url=probe_url)
         self.store.save_geoip(profile_id, res)
-        # Re-run consistency validation with fresh GeoIP context
         self.validate_profile(profile_id)
         logger.info("Probed proxy for profile=%s ok=%s exit_ip=%s", profile_id, res.ok, res.exit_ip)
         return res
@@ -196,6 +216,7 @@ class ProfileManager:
         profile_id: str,
         *,
         headless: bool = True,
+        mode: LaunchMode = "local",
         start_url: str | None = None,
     ) -> ProfileRecord:
         rec = self.store.get(profile_id)
@@ -204,7 +225,6 @@ class ProfileManager:
         if profile_id in self._active:
             return rec
 
-        # Mandatory pre-launch consistency gate
         report = self.validate_profile(profile_id)
         if not report.can_launch:
             logger.warning(
@@ -223,40 +243,59 @@ class ProfileManager:
         relay_url: str | None = None
         relay_host: str | None = None
         relay_port: int | None = None
-
-        if rec.proxy.enabled:
-            upstream = self._build_upstream(rec)
-            relay = LocalProxyRelay(upstream=upstream, profile_id=profile_id)
-            relay_host, relay_port = await relay.start()
-            relay_url = relay.local_url
+        display_session: ServerDisplaySession | None = None
 
         try:
+            if rec.proxy.enabled:
+                upstream = self._build_upstream(rec)
+                relay = LocalProxyRelay(upstream=upstream, profile_id=profile_id)
+                relay_host, relay_port = await relay.start()
+                relay_url = relay.local_url
+
+            if mode == "server":
+                display_session = await self.display_manager.start(
+                    profile_id=profile_id,
+                    width=max(1280, rec.identity.window.outer_width),
+                    height=max(800, rec.identity.window.outer_height),
+                )
+
             session = await adapter.launch(
                 EngineLaunchRequest(
                     profile_id=profile_id,
                     identity=rec.identity,
                     user_data_dir=Path(rec.user_data_dir),
-                    headless=headless,
+                    headless=(False if mode == "server" else headless),
                     relay_url=relay_url,
                     start_url=start_url,
+                    display=display_session.display if display_session else None,
                 )
             )
         except Exception as exc:
+            if display_session is not None:
+                display_session.stop()
             if relay is not None:
                 await relay.stop()
-            err_state = RuntimeState(status="error", last_error=f"{type(exc).__name__}: {exc}")
+            err_state = RuntimeState(status="error", mode=mode, last_error=f"{type(exc).__name__}: {exc}")
             self.store.save_runtime(profile_id, err_state)
             raise
 
-        self._active[profile_id] = ActiveProfileRuntime(session=session, relay=relay)
+        self._active[profile_id] = ActiveProfileRuntime(
+            session=session,
+            relay=relay,
+            display_session=display_session,
+        )
         self.store.save_runtime(
             profile_id,
             RuntimeState(
                 status="running",
                 engine=rec.engine,
+                mode=mode,
                 relay_host=relay_host,
                 relay_port=relay_port,
-                headless=headless,
+                display=display_session.display if display_session else None,
+                novnc_port=display_session.novnc_port if display_session else None,
+                novnc_url=display_session.novnc_url if display_session else None,
+                headless=(False if mode == "server" else headless),
                 started_at=utc_now_iso(),
             ),
         )
@@ -278,11 +317,159 @@ class ProfileManager:
             await adapter.stop(active.session)
             if active.relay is not None:
                 await active.relay.stop()
+            if active.display_session is not None:
+                active.display_session.stop()
 
         self.store.save_runtime(profile_id, RuntimeState(status="stopped"))
         updated = self.store.get(profile_id)
         assert updated is not None
         return updated
+
+    async def _collect_single_audit(self, rec: ProfileRecord, audit_url: str) -> dict[str, Any]:
+        adapter = self.registry.get(rec.engine)
+        session = await adapter.launch(
+            EngineLaunchRequest(
+                profile_id=rec.id,
+                identity=rec.identity,
+                user_data_dir=Path(rec.user_data_dir),
+                headless=True,
+                relay_url=None,  # Local audit strictly targets ephemeral 127.0.0.1 audit page
+            )
+        )
+        try:
+            page = session.context.pages[0] if session.context.pages else await session.context.new_page()
+            await page.goto(audit_url, wait_until="domcontentloaded", timeout=20000)
+            await page.wait_for_function("() => document.getElementById('status')?.dataset?.done === 'true'", timeout=15000)
+            raw_json = await page.evaluate("() => document.getElementById('output')?.textContent || '{}'")
+            import json
+            result = json.loads(raw_json)
+            assert isinstance(result, dict)
+            result["profile_id"] = rec.id
+            result["profile_name"] = rec.name
+            result["engine"] = rec.engine
+            result["seed"] = rec.identity.seed
+            return result
+        finally:
+            await adapter.stop(session)
+
+    async def run_audit(self, profile_id: str, *, compare_restart: bool = False) -> dict[str, Any]:
+        rec = self.store.get(profile_id)
+        if rec is None:
+            raise KeyError(f"Profile '{profile_id}' not found")
+        report_val = self.validate_profile(profile_id)
+        if not report_val.can_launch:
+            raise LaunchBlockedError(report_val)
+
+        was_running = profile_id in self._active
+        if was_running:
+            await self.stop_profile(profile_id)
+
+        profile_dir = self.store.profile_dir(profile_id)
+        previous = load_latest_audit_report(profile_dir)
+
+        audit_srv = LocalAuditServer()
+        audit_url = await audit_srv.start()
+        try:
+            first_report = await self._collect_single_audit(rec, audit_url)
+            if compare_restart:
+                second_report = await self._collect_single_audit(rec, audit_url)
+                second_report["stability_diff"] = compare_audit_reports(first_report, second_report)
+                second_report["cross_restart_verified"] = bool(second_report["stability_diff"]["stable"])
+                final_report = second_report
+            else:
+                first_report["stability_diff"] = compare_audit_reports(previous, first_report)
+                first_report["cross_restart_verified"] = bool(
+                    first_report["stability_diff"]["has_baseline"] and first_report["stability_diff"]["stable"]
+                )
+                final_report = first_report
+        finally:
+            await audit_srv.stop()
+
+        save_audit_report(profile_dir, final_report)
+        logger.info(
+            "Completed local audit for profile=%s engine=%s worker_ok=%s iframe_ok=%s stable=%s",
+            profile_id,
+            rec.engine,
+            final_report.get("consistency", {}).get("worker_matches"),
+            final_report.get("consistency", {}).get("iframe_matches"),
+            final_report.get("stability_diff", {}).get("stable"),
+        )
+        return final_report
+
+    def list_audits(self, profile_id: str) -> list[dict[str, Any]]:
+        if self.store.get(profile_id) is None:
+            raise KeyError(f"Profile '{profile_id}' not found")
+        return list_audit_reports(self.store.profile_dir(profile_id))
+
+    def get_latest_audit(self, profile_id: str) -> dict[str, Any] | None:
+        if self.store.get(profile_id) is None:
+            raise KeyError(f"Profile '{profile_id}' not found")
+        return load_latest_audit_report(self.store.profile_dir(profile_id))
+
+    async def export_cookies(self, profile_id: str, fmt: CookieFormat = "json") -> dict[str, Any]:
+        rec = self.store.get(profile_id)
+        if rec is None:
+            raise KeyError(f"Profile '{profile_id}' not found")
+
+        active = self._active.get(profile_id)
+        if active is not None:
+            raw_cookies = await active.session.context.cookies()
+            if not raw_cookies and rec.engine == "camoucat":
+                raw_cookies = read_firefox_cookies_sqlite(rec.user_data_dir)
+        elif rec.engine == "camoucat":
+            raw_cookies = read_firefox_cookies_sqlite(rec.user_data_dir)
+        else:
+            adapter = self.registry.get(rec.engine)
+            session = await adapter.launch(
+                EngineLaunchRequest(
+                    profile_id=rec.id,
+                    identity=rec.identity,
+                    user_data_dir=Path(rec.user_data_dir),
+                    headless=True,
+                )
+            )
+            try:
+                raw_cookies = await session.context.cookies()
+            finally:
+                await adapter.stop(session)
+
+        logger.info("Exported %d cookies for profile=%s format=%s", len(raw_cookies), profile_id, fmt)
+        if fmt == "netscape":
+            return {"format": "netscape", "count": len(raw_cookies), "data": serialize_cookies_netscape(raw_cookies)}
+        return {"format": "json", "count": len(raw_cookies), "data": serialize_cookies_json(raw_cookies)}
+
+    async def import_cookies(self, profile_id: str, fmt: CookieFormat, data: Any) -> dict[str, Any]:
+        rec = self.store.get(profile_id)
+        if rec is None:
+            raise KeyError(f"Profile '{profile_id}' not found")
+
+        cookies = parse_cookies_netscape(str(data)) if fmt == "netscape" else parse_cookies_json(data)
+        active = self._active.get(profile_id)
+        if active is not None:
+            if cookies:
+                await active.session.context.add_cookies(cookies)
+        elif rec.engine == "camoucat":
+            if cookies:
+                write_firefox_cookies_sqlite(rec.user_data_dir, cookies)
+        else:
+            adapter = self.registry.get(rec.engine)
+            session = await adapter.launch(
+                EngineLaunchRequest(
+                    profile_id=rec.id,
+                    identity=rec.identity,
+                    user_data_dir=Path(rec.user_data_dir),
+                    headless=True,
+                )
+            )
+            try:
+                if cookies:
+                    await session.context.add_cookies(cookies)
+                    await session.context.cookies()
+            finally:
+                await adapter.stop(session)
+
+        logger.info("Imported %d cookies into profile=%s format=%s", len(cookies), profile_id, fmt)
+        return {"imported": len(cookies), "format": fmt, "profile_id": profile_id}
 
     async def delete_profile(self, profile_id: str) -> bool:
         if profile_id in self._active:

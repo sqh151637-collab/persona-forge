@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>persona-forge — Consistency-First Browser Orchestrator</title>
+  <title>persona-forge v0.2 — Consistency-First Browser Orchestrator</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -12,12 +12,13 @@
       <div class="brand">
         <div class="brand-mark">PF</div>
         <div>
-          <div class="brand-title">persona-forge</div>
+          <div class="brand-title">persona-forge <span class="ver-tag">v0.2</span></div>
           <div class="brand-sub">Consistency-First Fingerprint Browser Orchestrator</div>
         </div>
       </div>
       <div class="topbar-meta">
         <div id="engine-pills" class="engine-pills"></div>
+        <span id="server-mode-pill" class="pill pill-neutral">Server Mode</span>
         <span id="security-pill" class="pill pill-neutral">127.0.0.1</span>
         <button id="btn-new-profile" class="btn btn-primary">+ New Profile</button>
       </div>
@@ -47,7 +48,7 @@
         <div class="panel-header">
           <h2>Profiles</h2>
           <div class="panel-actions">
-            <input id="search-input" class="input input-sm" type="search" placeholder="Filter by name, seed, or OS..." />
+            <input id="search-input" class="input input-sm" type="search" placeholder="Filter by name, engine, seed, OS..." />
             <button id="btn-refresh" class="btn btn-ghost btn-sm">Refresh</button>
           </div>
         </div>
@@ -57,7 +58,7 @@
       <aside class="panel panel-detail">
         <div id="detail-empty" class="empty-state">
           <div class="empty-title">Select a profile to inspect</div>
-          <div class="empty-sub">View its declarative identity, 12-rule explainable consistency report, and fail-closed proxy relay settings.</div>
+          <div class="empty-sub">View declarative identity, 12-rule consistency report, built-in local audit, cookie import/export, and fail-closed proxy or noVNC server mode.</div>
         </div>
 
         <div id="detail-content" class="detail-content hidden">
@@ -70,21 +71,56 @@
               <div id="detail-meta" class="detail-meta">—</div>
             </div>
             <div class="detail-actions">
+              <select id="launch-mode" class="input input-xs" title="Launch Mode">
+                <option value="local">Local</option>
+                <option value="server">Server (noVNC)</option>
+              </select>
               <button id="btn-launch" class="btn btn-primary btn-sm">Launch</button>
+              <a id="btn-remote-view" class="btn btn-outline btn-sm hidden" target="_blank" rel="noopener">Remote View</a>
               <button id="btn-stop" class="btn btn-outline btn-sm hidden">Stop</button>
-              <button id="btn-revalidate" class="btn btn-ghost btn-sm">Re-Validate</button>
             </div>
           </div>
 
           <div class="tabs">
-            <button class="tab active" data-tab="consistency">Consistency Rules</button>
-            <button class="tab" data-tab="identity">Identity YAML</button>
-            <button class="tab" data-tab="proxy">Proxy &amp; GeoIP</button>
+            <button class="tab active" data-tab="consistency">Consistency</button>
+            <button class="tab" data-tab="audit">Audit</button>
+            <button class="tab" data-tab="cookies">Cookies</button>
+            <button class="tab" data-tab="identity">Identity</button>
+            <button class="tab" data-tab="proxy">Proxy</button>
           </div>
 
           <div id="tab-consistency" class="tab-pane active">
-            <div id="validation-banner" class="validation-banner"></div>
+            <div class="tab-toolbar">
+              <div id="validation-banner" class="validation-banner"></div>
+              <button id="btn-revalidate" class="btn btn-ghost btn-sm">Re-Validate</button>
+            </div>
             <div id="rules-list" class="rules-list"></div>
+          </div>
+
+          <div id="tab-audit" class="tab-pane">
+            <div class="audit-actions">
+              <button id="btn-run-audit" class="btn btn-primary btn-sm">Run Local Audit</button>
+              <button id="btn-run-audit-restart" class="btn btn-outline btn-sm">Audit + Restart Diff</button>
+              <button id="btn-download-audit" class="btn btn-ghost btn-sm hidden">Download JSON</button>
+            </div>
+            <div id="audit-empty" class="empty-inline">No audit report yet. Click "Run Local Audit" to verify navigator, WebGL, Canvas, Audio, WebRTC, Worker, and iframe consistency.</div>
+            <div id="audit-view" class="hidden">
+              <div id="audit-summary-grid" class="kv-grid"></div>
+              <pre id="audit-json" class="code-box"></pre>
+            </div>
+          </div>
+
+          <div id="tab-cookies" class="tab-pane">
+            <div class="audit-actions">
+              <select id="cookie-format" class="input input-xs">
+                <option value="json">JSON Format</option>
+                <option value="netscape">Netscape Jar</option>
+              </select>
+              <button id="btn-export-cookies" class="btn btn-outline btn-sm">Export Cookies</button>
+              <button id="btn-import-cookies" class="btn btn-primary btn-sm">Import Cookies</button>
+            </div>
+            <p class="hint-text">Cookies are isolated per profile and never written to server logs.</p>
+            <textarea id="cookie-textarea" class="code-textarea" rows="10" placeholder='Paste JSON array [{"name":"sid","value":"...","domain":".example.com","path":"/"}] or Netscape cookie jar lines...'></textarea>
           </div>
 
           <div id="tab-identity" class="tab-pane">
@@ -171,7 +207,8 @@
         <label class="full">
           <span>Engine Adapter</span>
           <select id="cr-engine" class="input">
-            <option value="camoucat">Camoucat (Firefox, MPL-2.0)</option>
+            <option value="camoucat">Camoucat (Firefox, MPL-2.0 — x64 &amp; ARM64)</option>
+            <option value="clearcote">Clearcote (Chromium, BSD-3-Clause — x64 &amp; ARM64)</option>
           </select>
         </label>
         <div class="form-actions full">
