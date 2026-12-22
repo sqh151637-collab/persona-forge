@@ -14,7 +14,7 @@ from persona_forge import __version__
 from persona_forge.audit.page import AUDIT_HTML, AUDIT_IFRAME_HTML, AUDIT_WORKER_JS
 from persona_forge.config import AppConfig, is_loopback_host
 from persona_forge.display.server_mode import server_mode_capabilities
-from persona_forge.manager import LaunchBlockedError, ProfileManager
+from persona_forge.manager import ConcurrencyLimitError, LaunchBlockedError, ProfileManager
 from persona_forge.models import (
     AuditRunRequest,
     CookieFormat,
@@ -101,6 +101,8 @@ def create_app(config: AppConfig) -> FastAPI:
             "loopback_only": is_loopback_host(config.host),
             "token_required": bool(config.api_token),
             "server_mode": server_mode_capabilities(),
+            "max_concurrent_profiles": config.max_concurrent_profiles,
+            "running_count": manager.running_count,
         }
 
     @app.get("/api/engines")
@@ -186,6 +188,15 @@ def create_app(config: AppConfig) -> FastAPI:
             )
         except KeyError:
             raise HTTPException(status_code=404, detail="Profile not found")
+        except ConcurrencyLimitError as exc:
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "detail": str(exc),
+                    "running_count": exc.running,
+                    "max_concurrent_profiles": exc.limit,
+                },
+            )
         except LaunchBlockedError as exc:
             return JSONResponse(
                 status_code=422,

@@ -32,6 +32,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
     p_serve.add_argument("--token", default=None, help="API token (mandatory when binding non-loopback)")
     p_serve.add_argument("--data-dir", dest="serve_data_dir", default=None, help="Data directory override")
+    p_serve.add_argument("--max-concurrent", type=int, default=None, help="Max concurrent running browser profiles (default: 3)")
 
     # engines
     p_eng = sub.add_parser("engines", help="List or install pluggable browser engine adapters")
@@ -111,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             host=args.host,
             port=args.port,
             api_token=args.token,
+            max_concurrent_profiles=args.max_concurrent,
         )
         try:
             cfg.validate_network_security()

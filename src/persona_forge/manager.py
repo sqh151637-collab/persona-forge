@@ -48,6 +48,13 @@ from persona_forge.storage.store import ProfileStore
 logger = logging.getLogger("persona_forge.manager")
 
 
+class ConcurrencyLimitError(Exception):
+    def __init__(self, running: int, limit: int) -> None:
+        self.running = running
+        self.limit = limit
+        super().__init__(f"Concurrency limit reached: {running}/{limit} profiles running. Stop another profile first.")
+
+
 class LaunchBlockedError(Exception):
     def __init__(self, report: ValidationReport) -> None:
         self.report = report
@@ -234,6 +241,9 @@ class ProfileManager:
             )
             raise LaunchBlockedError(report)
 
+        if len(self._active) >= self.config.max_concurrent_profiles:
+            raise ConcurrencyLimitError(len(self._active), self.config.max_concurrent_profiles)
+
         adapter = self.registry.get(rec.engine)
         eng_status = adapter.status()
         if not eng_status.available:
@@ -302,6 +312,10 @@ class ProfileManager:
         updated = self.store.get(profile_id)
         assert updated is not None
         return updated
+
+    @property
+    def running_count(self) -> int:
+        return len(self._active)
 
     def get_active_runtime(self, profile_id: str) -> ActiveProfileRuntime | None:
         return self._active.get(profile_id)

@@ -17,6 +17,7 @@ class AppConfig:
     host: str = "127.0.0.1"
     port: int = 8787
     api_token: str | None = None
+    max_concurrent_profiles: int = 3
 
     @property
     def db_path(self) -> Path:
@@ -57,6 +58,7 @@ class AppConfig:
         host: str | None = None,
         port: int | None = None,
         api_token: str | None = None,
+        max_concurrent_profiles: int | None = None,
     ) -> "AppConfig":
         resolved_dir = Path(
             data_dir
@@ -68,9 +70,15 @@ class AppConfig:
         resolved_token = api_token if api_token is not None else os.environ.get("PERSONA_FORGE_TOKEN")
         if resolved_token is not None and not resolved_token.strip():
             resolved_token = None
+        resolved_max = int(
+            max_concurrent_profiles
+            if max_concurrent_profiles is not None
+            else (os.environ.get("PERSONA_FORGE_MAX_CONCURRENT") or 3)
+        )
         return cls(
             data_dir=resolved_dir,
             host=resolved_host,
             port=resolved_port,
             api_token=resolved_token,
+            max_concurrent_profiles=max(1, resolved_max),
         )

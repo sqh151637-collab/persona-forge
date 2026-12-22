@@ -1,0 +1,29 @@
+services:
+  persona-forge:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: persona-forge
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - HOME=/data/home
+      - PERSONA_FORGE_DATA_DIR=/data
+      - PERSONA_FORGE_HOST=0.0.0.0
+      - PERSONA_FORGE_PORT=8787
+      - PERSONA_FORGE_MAX_CONCURRENT=${PERSONA_FORGE_MAX_CONCURRENT:-2}
+    ports:
+      # Strictly loopback-only on host; NEVER expose publicly without explicit approval
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ../data:/data
+    shm_size: "1gb"
+    mem_limit: "4g"
+    cpus: "1.5"
+    networks:
+      - persona_forge_net
+
+networks:
+  persona_forge_net:
+    driver: bridge
