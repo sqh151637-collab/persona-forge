@@ -7,11 +7,25 @@ const state = {
   search: "",
 };
 
+function showAuthModal() {
+  const el = document.getElementById("auth-modal-backdrop");
+  if (el) el.classList.remove("hidden");
+}
+
+function hideAuthModal() {
+  const el = document.getElementById("auth-modal-backdrop");
+  if (el) el.classList.add("hidden");
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
     ...opts,
   });
+  if (res.status === 401 && path !== "/api/auth/session") {
+    showAuthModal();
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.detail || "Request failed (" + res.status + ")");
@@ -170,7 +184,29 @@ function renderProfileList() {
       await api("/api/profiles/" + id, { method: "DELETE" });
       if (state.selectedId === id) state.selectedId = null;
       toast("Profile deleted");
+      await const authForm = document.getElementById("auth-form");
+if (authForm) {
+  authForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = document.getElementById("auth-token-input");
+    const token = input.value.trim();
+    if (!token) return;
+    try {
+      await api("/api/auth/session", {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
+      input.value = "";
+      hideAuthModal();
+      toast("Signed in");
       await loadAll();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
+loadAll().catch(() => {});
     });
   });
 }
@@ -230,7 +266,13 @@ async function selectProfile(id) {
   document.getElementById("btn-stop").classList.toggle("hidden", !isRunning);
 
   const remoteBtn = document.getElementById("btn-remote-view");
-  if (isRunning && p.runtime?.novnc_url) {
+  if (isRunning && p.runtime?.mode === "server" && p.runtime?.novnc_port) {
+    remoteBtn.href =
+      "/remote/" + encodeURIComponent(p.id) +
+      "/vnc.html?autoconnect=1&resize=scale&path=" +
+      encodeURIComponent("remote/" + p.id + "/websockify");
+    remoteBtn.classList.remove("hidden");
+  } else if (isRunning && p.runtime?.novnc_url) {
     remoteBtn.href = p.runtime.novnc_url;
     remoteBtn.classList.remove("hidden");
   } else {

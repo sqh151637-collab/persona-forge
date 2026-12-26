@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
-from fastapi import FastAPI, HTTPException, Query, Request
+import httpx
+import websockets
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from persona_forge import __version__
 from persona_forge.audit.page import AUDIT_HTML, AUDIT_IFRAME_HTML, AUDIT_WORKER_JS
@@ -27,6 +32,47 @@ from persona_forge.models import (
 
 logger = logging.getLogger("persona_forge.api")
 STATIC_DIR = Path(__file__).parent / "static"
+SESSION_COOKIE_NAME = "pf_session"
+_AUTH_EXEMPT_PATHS = {
+    "/api/health",
+    "/api/audit/page",
+    "/api/auth/session",
+    "/api/auth/logout",
+}
+
+
+class AuthSessionRequest(BaseModel):
+    token: str
+
+
+def _session_cookie_value(api_token: str) -> str:
+    return hmac.new(
+        api_token.encode("utf-8"),
+        b"persona-forge-session-v1",
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _is_authorized(
+    headers: Mapping[str, str],
+    cookies: Mapping[str, str],
+    api_token: str | None,
+) -> bool:
+    if not api_token:
+        return True
+    auth_header = headers.get("authorization", "")
+    token_header = headers.get("x-api-token", "")
+    presented = ""
+    if auth_header.lower().startswith("bearer "):
+        presented = auth_header[7:].strip()
+    elif token_header:
+        presented = token_header.strip()
+    if presented and hmac.compare_digest(presented, api_token):
+        return True
+    cookie_val = cookies.get(SESSION_COOKIE_NAME, "")
+    if cookie_val and hmac.compare_digest(cookie_val, _session_cookie_value(api_token)):
+        return True
+    return False
 
 
 def create_app(config: AppConfig) -> FastAPI:
@@ -58,15 +104,13 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.middleware("http")
     async def token_auth_middleware(request: Request, call_next):
-        if config.api_token and request.url.path.startswith("/api/") and request.url.path not in ("/api/health", "/api/audit/page"):
-            auth_header = request.headers.get("authorization", "")
-            token_header = request.headers.get("x-api-token", "")
-            presented = ""
-            if auth_header.lower().startswith("bearer "):
-                presented = auth_header[7:].strip()
-            elif token_header:
-                presented = token_header.strip()
-            if not presented or not hmac.compare_digest(presented, config.api_token):
+        path = request.url.path
+        protected = (
+            (path.startswith("/api/") and path not in _AUTH_EXEMPT_PATHS)
+            or path.startswith("/remote/")
+        )
+        if config.api_token and protected:
+            if not _is_authorized(request.headers, request.cookies, config.api_token):
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized: valid API token required"})
         return await call_next(request)
 
@@ -76,6 +120,30 @@ def create_app(config: AppConfig) -> FastAPI:
     @app.get("/", include_in_schema=False)
     async def index():
         return FileResponse(str(STATIC_DIR / "index.html"))
+
+    @app.post("/api/auth/session")
+    async def create_auth_session(req: AuthSessionRequest, request: Request, response: Response) -> dict[str, Any]:
+        if not config.api_token:
+            return {"authenticated": True, "token_required": False}
+        if not req.token or not hmac.compare_digest(req.token.strip(), config.api_token):
+            raise HTTPException(status_code=401, detail="Invalid API token")
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").lower()
+        is_https = request.url.scheme == "https" or forwarded_proto == "https"
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=_session_cookie_value(config.api_token),
+            httponly=True,
+            samesite="lax",
+            secure=is_https,
+            path="/",
+            max_age=60 * 60 * 24 * 7,
+        )
+        return {"authenticated": True, "token_required": True}
+
+    @app.post("/api/auth/logout")
+    async def clear_auth_session(response: Response) -> dict[str, Any]:
+        response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+        return {"authenticated": False}
 
     # Built-in reproducible local audit page + Worker/iframe endpoints
     @app.get("/audit", include_in_schema=False)
@@ -90,6 +158,100 @@ def create_app(config: AppConfig) -> FastAPI:
     @app.get("/audit/worker.js", include_in_schema=False)
     async def audit_worker():
         return PlainTextResponse(AUDIT_WORKER_JS, media_type="application/javascript")
+
+    # Authenticated noVNC reverse proxy (HTTP assets + WebSocket) over port 8787
+    @app.websocket("/remote/{profile_id}/websockify")
+    async def remote_websockify_proxy(websocket: WebSocket, profile_id: str) -> None:
+        if not _is_authorized(websocket.headers, websocket.cookies, config.api_token):
+            await websocket.close(code=1008, reason="Unauthorized")
+            return
+        active = manager.get_active_runtime(profile_id)
+        if active is None or active.display_session is None:
+            await websocket.close(code=1008, reason="Remote display session not running")
+            return
+
+        novnc_port = active.display_session.novnc_port
+        requested_protos = [
+            p.strip()
+            for p in websocket.headers.get("sec-websocket-protocol", "").split(",")
+            if p.strip()
+        ]
+        chosen_proto = "binary" if "binary" in requested_protos else (requested_protos[0] if requested_protos else None)
+        await websocket.accept(subprotocol=chosen_proto)
+
+        upstream_url = f"ws://127.0.0.1:{novnc_port}/websockify"
+        upstream_protos = [chosen_proto] if chosen_proto else None
+        try:
+            async with websockets.connect(
+                upstream_url,
+                subprotocols=upstream_protos,
+                max_size=None,
+                open_timeout=10,
+            ) as upstream:
+
+                async def client_to_upstream() -> None:
+                    try:
+                        while True:
+                            msg = await websocket.receive()
+                            msg_type = msg.get("type")
+                            if msg_type == "websocket.disconnect":
+                                break
+                            if msg.get("bytes") is not None:
+                                await upstream.send(msg["bytes"])
+                            elif msg.get("text") is not None:
+                                await upstream.send(msg["text"])
+                    except WebSocketDisconnect:
+                        pass
+
+                async def upstream_to_client() -> None:
+                    try:
+                        async for data in upstream:
+                            if isinstance(data, bytes):
+                                await websocket.send_bytes(data)
+                            else:
+                                await websocket.send_text(data)
+                    except websockets.ConnectionClosed:
+                        pass
+
+                t1 = asyncio.create_task(client_to_upstream())
+                t2 = asyncio.create_task(upstream_to_client())
+                done, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                for task in done:
+                    task.exception() if not task.cancelled() else None
+        except Exception as exc:
+            logger.debug("Remote websockify proxy closed for profile=%s: %s", profile_id, type(exc).__name__)
+        finally:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+
+    @app.get("/remote/{profile_id}/{asset_path:path}", include_in_schema=False)
+    async def remote_http_proxy(profile_id: str, asset_path: str, request: Request) -> Response:
+        if ".." in Path(asset_path).parts:
+            raise HTTPException(status_code=400, detail="Invalid asset path")
+        active = manager.get_active_runtime(profile_id)
+        if active is None or active.display_session is None:
+            raise HTTPException(status_code=404, detail="Remote display session not running")
+
+        novnc_port = active.display_session.novnc_port
+        rel = asset_path or "vnc.html"
+        upstream_url = f"http://127.0.0.1:{novnc_port}/{rel}"
+        if request.url.query:
+            upstream_url = f"{upstream_url}?{request.url.query}"
+
+        async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
+            upstream_resp = await client.get(upstream_url)
+
+        content_type = upstream_resp.headers.get("content-type", "application/octet-stream")
+        return Response(
+            content=upstream_resp.content,
+            status_code=upstream_resp.status_code,
+            media_type=content_type.split(";")[0].strip(),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

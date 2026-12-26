@@ -87,7 +87,7 @@ class ProfileManager:
         self.store = ProfileStore(config.db_path, config.profiles_dir, self.secret_box)
         self.store.reset_all_runtime_states()
         self.registry = registry or default_registry()
-        self.display_manager = ServerDisplayManager(bind_host=config.host)
+        self.display_manager = ServerDisplayManager(bind_host="127.0.0.1")
         self._active: dict[str, ActiveProfileRuntime] = {}
 
     def preview_seed(self, req: SeedGenerateRequest) -> tuple[dict, ValidationReport]:

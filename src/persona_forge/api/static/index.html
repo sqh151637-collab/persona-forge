@@ -219,6 +219,25 @@
     </div>
   </div>
 
+
+  <!-- Token Auth Modal -->
+  <div id="auth-modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>API Token Required</h3>
+      </div>
+      <form id="auth-form" class="form-grid">
+        <label class="full">
+          <span>Enter PERSONA_FORGE_TOKEN (stored in HttpOnly session cookie)</span>
+          <input id="auth-token-input" class="input" type="password" required autocomplete="current-password" placeholder="Paste API token..." />
+        </label>
+        <div class="form-actions full">
+          <button type="submit" class="btn btn-primary">Sign In</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <script src="/static/app.js"></script>
 </body>
