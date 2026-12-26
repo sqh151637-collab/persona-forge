@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>persona-forge v0.2 — Consistency-First Browser Orchestrator</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <title>persona-forge v0.2 — 一致性优先的指纹浏览器管理平台</title>
+  <link rel="stylesheet" href="/static/styles.css?v=0.2.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -13,32 +13,38 @@
         <div class="brand-mark">PF</div>
         <div>
           <div class="brand-title">persona-forge <span class="ver-tag">v0.2</span></div>
-          <div class="brand-sub">Consistency-First Fingerprint Browser Orchestrator</div>
+          <div class="brand-sub" data-i18n="brandSub">一致性优先的指纹浏览器管理平台</div>
         </div>
       </div>
       <div class="topbar-meta">
         <div id="engine-pills" class="engine-pills"></div>
-        <span id="server-mode-pill" class="pill pill-neutral">Server Mode</span>
-        <span id="security-pill" class="pill pill-neutral">127.0.0.1</span>
-        <button id="btn-new-profile" class="btn btn-primary">+ New Profile</button>
+        <span id="server-mode-pill" class="pill pill-neutral" data-i18n="serverMode">服务器模式</span>
+        <span id="security-pill" class="pill pill-neutral" data-i18n="checking">检测中…</span>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" id="lang-zh" class="lang-btn active">中文</button>
+          <span class="lang-sep">/</span>
+          <button type="button" id="lang-en" class="lang-btn">EN</button>
+        </div>
+        <button id="btn-logout" class="btn btn-ghost btn-sm hidden" data-i18n="logout">退出登录</button>
+        <button id="btn-new-profile" class="btn btn-primary" data-i18n="newProfile">+ 新建环境</button>
       </div>
     </header>
 
     <section class="kpi-row">
       <div class="kpi-card">
-        <div class="kpi-label">Total Profiles</div>
+        <div class="kpi-label" data-i18n="kpiTotal">环境总数</div>
         <div id="kpi-total" class="kpi-value">0</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Running Sessions</div>
+        <div class="kpi-label" data-i18n="kpiRunning">运行中</div>
         <div id="kpi-running" class="kpi-value kpi-emerald">0</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Launch-Ready (Pass)</div>
+        <div class="kpi-label" data-i18n="kpiPass">校验通过</div>
         <div id="kpi-pass" class="kpi-value">0</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Consistency Blocked</div>
+        <div class="kpi-label" data-i18n="kpiBlocked">校验拦截</div>
         <div id="kpi-blocked" class="kpi-value kpi-crimson">0</div>
       </div>
     </section>
@@ -46,19 +52,24 @@
     <main class="workspace">
       <section class="panel panel-list">
         <div class="panel-header">
-          <h2>Profiles</h2>
+          <h2 data-i18n="profiles">环境列表</h2>
           <div class="panel-actions">
-            <input id="search-input" class="input input-sm" type="search" placeholder="Filter by name, engine, seed, OS..." />
-            <button id="btn-refresh" class="btn btn-ghost btn-sm">Refresh</button>
+            <input id="search-input" class="input input-sm" type="search" placeholder="按名称、引擎、种子、系统筛选…" data-i18n-placeholder="searchPlaceholder" />
+            <button id="btn-refresh" class="btn btn-ghost btn-sm" data-i18n="refresh">刷新</button>
           </div>
         </div>
         <div id="profile-list" class="profile-list"></div>
       </section>
 
       <aside class="panel panel-detail">
-        <div id="detail-empty" class="empty-state">
-          <div class="empty-title">Select a profile to inspect</div>
-          <div class="empty-sub">View declarative identity, 12-rule consistency report, built-in local audit, cookie import/export, and fail-closed proxy or noVNC server mode.</div>
+        <div id="detail-empty" class="empty-state guide-state">
+          <div class="empty-title" data-i18n="guideTitle">快速上手（4 步）</div>
+          <ol class="guide-list">
+            <li data-i18n-html="guide1">点击右上角 <b>「+ 新建环境」</b>，选择 <code>Clearcote (Chromium)</code> 或 <code>Camoucat (Firefox)</code> 引擎，自动生成一致的指纹身份。</li>
+            <li data-i18n-html="guide2">在右侧 <b>「代理设置」</b> 填入 HTTP/SOCKS5 代理地址与账密，点击探测出口 IP 自动对齐时区与语言（断代理自动防泄漏）。</li>
+            <li data-i18n-html="guide3">确认 <b>「一致性校验」</b> 全绿后，启动模式选 <b>服务器模式 (noVNC)</b> 并点击 <b>「启动」</b>，再点 <b>「远程浏览」</b> 即可在网页里直接操作浏览器。</li>
+            <li data-i18n-html="guide4">在 <b>「指纹审计」</b> 可一键自检并导出 JSON 报告，在 <b>「Cookie 管理」</b> 支持 JSON / Netscape 导入导出。</li>
+          </ol>
         </div>
 
         <div id="detail-content" class="detail-content hidden">
@@ -66,44 +77,44 @@
             <div>
               <div class="detail-title-row">
                 <h2 id="detail-name">—</h2>
-                <span id="detail-runtime-pill" class="pill pill-neutral">Stopped</span>
+                <span id="detail-runtime-pill" class="pill pill-neutral" data-i18n="stopped">已停止</span>
               </div>
               <div id="detail-meta" class="detail-meta">—</div>
             </div>
             <div class="detail-actions">
-              <select id="launch-mode" class="input input-xs" title="Launch Mode">
-                <option value="local">Local</option>
-                <option value="server">Server (noVNC)</option>
+              <select id="launch-mode" class="input input-xs" title="启动模式" data-i18n-title="launchMode">
+                <option value="server" data-i18n="modeServer">服务器模式 (noVNC)</option>
+                <option value="local" data-i18n="modeLocal">本机模式</option>
               </select>
-              <button id="btn-launch" class="btn btn-primary btn-sm">Launch</button>
-              <a id="btn-remote-view" class="btn btn-outline btn-sm hidden" target="_blank" rel="noopener">Remote View</a>
-              <button id="btn-stop" class="btn btn-outline btn-sm hidden">Stop</button>
+              <button id="btn-launch" class="btn btn-primary btn-sm" data-i18n="launch">启动</button>
+              <a id="btn-remote-view" class="btn btn-outline btn-sm hidden" target="_blank" rel="noopener" data-i18n="remoteView">远程浏览 (Remote View)</a>
+              <button id="btn-stop" class="btn btn-outline btn-sm hidden" data-i18n="stop">停止</button>
             </div>
           </div>
 
           <div class="tabs">
-            <button class="tab active" data-tab="consistency">Consistency</button>
-            <button class="tab" data-tab="audit">Audit</button>
-            <button class="tab" data-tab="cookies">Cookies</button>
-            <button class="tab" data-tab="identity">Identity</button>
-            <button class="tab" data-tab="proxy">Proxy</button>
+            <button class="tab active" data-tab="consistency" data-i18n="tabConsistency">一致性校验</button>
+            <button class="tab" data-tab="audit" data-i18n="tabAudit">指纹审计</button>
+            <button class="tab" data-tab="cookies" data-i18n="tabCookies">Cookie 管理</button>
+            <button class="tab" data-tab="identity" data-i18n="tabIdentity">身份配置</button>
+            <button class="tab" data-tab="proxy" data-i18n="tabProxy">代理设置</button>
           </div>
 
           <div id="tab-consistency" class="tab-pane active">
             <div class="tab-toolbar">
               <div id="validation-banner" class="validation-banner"></div>
-              <button id="btn-revalidate" class="btn btn-ghost btn-sm">Re-Validate</button>
+              <button id="btn-revalidate" class="btn btn-ghost btn-sm" data-i18n="revalidate">重新校验</button>
             </div>
             <div id="rules-list" class="rules-list"></div>
           </div>
 
           <div id="tab-audit" class="tab-pane">
             <div class="audit-actions">
-              <button id="btn-run-audit" class="btn btn-primary btn-sm">Run Local Audit</button>
-              <button id="btn-run-audit-restart" class="btn btn-outline btn-sm">Audit + Restart Diff</button>
-              <button id="btn-download-audit" class="btn btn-ghost btn-sm hidden">Download JSON</button>
+              <button id="btn-run-audit" class="btn btn-primary btn-sm" data-i18n="runAudit">运行审计</button>
+              <button id="btn-run-audit-restart" class="btn btn-outline btn-sm" data-i18n="runAuditRestart">审计 + 重启对比</button>
+              <button id="btn-download-audit" class="btn btn-ghost btn-sm hidden" data-i18n="exportJson">导出 JSON</button>
             </div>
-            <div id="audit-empty" class="empty-inline">No audit report yet. Click "Run Local Audit" to verify navigator, WebGL, Canvas, Audio, WebRTC, Worker, and iframe consistency.</div>
+            <div id="audit-empty" class="empty-inline" data-i18n="auditEmpty">暂无审计报告。点击「运行审计」检查 navigator、WebGL、Canvas、Audio、WebRTC、Worker 与 iframe 的一致性。</div>
             <div id="audit-view" class="hidden">
               <div id="audit-summary-grid" class="kv-grid"></div>
               <pre id="audit-json" class="code-box"></pre>
@@ -113,19 +124,19 @@
           <div id="tab-cookies" class="tab-pane">
             <div class="audit-actions">
               <select id="cookie-format" class="input input-xs">
-                <option value="json">JSON Format</option>
-                <option value="netscape">Netscape Jar</option>
+                <option value="json" data-i18n="fmtJson">JSON 格式</option>
+                <option value="netscape" data-i18n="fmtNetscape">Netscape 格式</option>
               </select>
-              <button id="btn-export-cookies" class="btn btn-outline btn-sm">Export Cookies</button>
-              <button id="btn-import-cookies" class="btn btn-primary btn-sm">Import Cookies</button>
+              <button id="btn-export-cookies" class="btn btn-outline btn-sm" data-i18n="exportCookies">导出 Cookie</button>
+              <button id="btn-import-cookies" class="btn btn-primary btn-sm" data-i18n="importCookies">导入 Cookie</button>
             </div>
-            <p class="hint-text">Cookies are isolated per profile and never written to server logs.</p>
-            <textarea id="cookie-textarea" class="code-textarea" rows="10" placeholder='Paste JSON array [{"name":"sid","value":"...","domain":".example.com","path":"/"}] or Netscape cookie jar lines...'></textarea>
+            <p class="hint-text" data-i18n="cookieHint">Cookie 按环境隔离保存，绝不会写入服务器日志。</p>
+            <textarea id="cookie-textarea" class="code-textarea" rows="10" placeholder='粘贴 JSON 数组 [{"name":"sid","value":"...","domain":".example.com","path":"/"}] 或 Netscape cookie 文本…' data-i18n-placeholder="cookiePlaceholder"></textarea>
           </div>
 
           <div id="tab-identity" class="tab-pane">
             <div id="identity-grid" class="kv-grid"></div>
-            <div class="yaml-block-header">Declarative <code>identity.yaml</code></div>
+            <div class="yaml-block-header" data-i18n-html="yamlHeader">声明式 <code>identity.yaml</code></div>
             <pre id="identity-yaml" class="code-box"></pre>
           </div>
 
@@ -133,10 +144,10 @@
             <form id="proxy-form" class="form-grid">
               <label class="checkbox-row full">
                 <input type="checkbox" id="px-enabled" />
-                <span>Enable Fail-Closed Local Proxy Relay (<code>127.0.0.1:&lt;port&gt;</code>)</span>
+                <span data-i18n-html="proxyEnable">启用防泄漏本地代理中继（<code>127.0.0.1:&lt;port&gt;</code>，代理断开时自动阻断）</span>
               </label>
               <label>
-                <span>Scheme</span>
+                <span data-i18n="scheme">协议</span>
                 <select id="px-scheme" class="input">
                   <option value="http">HTTP</option>
                   <option value="https">HTTPS</option>
@@ -145,24 +156,24 @@
                 </select>
               </label>
               <label>
-                <span>Upstream Host</span>
-                <input id="px-host" class="input" placeholder="127.0.0.1 or proxy.example.com" />
+                <span data-i18n="upstreamHost">上游代理地址</span>
+                <input id="px-host" class="input" placeholder="127.0.0.1 或 proxy.example.com" data-i18n-placeholder="hostPlaceholder" />
               </label>
               <label>
-                <span>Port</span>
+                <span data-i18n="port">端口</span>
                 <input id="px-port" class="input" type="number" min="0" max="65535" placeholder="8080" />
               </label>
               <label>
-                <span>Username (optional)</span>
+                <span data-i18n="usernameOpt">用户名（可选）</span>
                 <input id="px-user" class="input" autocomplete="off" />
               </label>
               <label class="full">
-                <span>Password (encrypted at rest; leave blank to keep existing)</span>
+                <span data-i18n="passwordKeep">密码（加密存储；留空则保持原密码）</span>
                 <input id="px-pass" class="input" type="password" autocomplete="new-password" placeholder="••••••••" />
               </label>
               <div class="form-actions full">
-                <button type="submit" class="btn btn-primary btn-sm">Save Proxy</button>
-                <button type="button" id="btn-probe-proxy" class="btn btn-outline btn-sm">Probe Exit IP &amp; GeoIP</button>
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="save">保存</button>
+                <button type="button" id="btn-probe-proxy" class="btn btn-outline btn-sm" data-i18n="probeProxy">测试代理 / 探测出口 IP</button>
               </div>
             </form>
             <div id="geoip-card" class="geoip-card hidden"></div>
@@ -176,20 +187,23 @@
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h3>Create Profile (Deterministic Seed)</h3>
+        <h3 data-i18n="createTitle">新建环境（确定性种子）</h3>
         <button id="btn-close-modal" class="btn btn-ghost btn-sm">&times;</button>
       </div>
       <form id="create-form" class="form-grid">
         <label class="full">
-          <span>Profile Name</span>
-          <input id="cr-name" class="input" required placeholder="e.g. us-research-01" />
+          <span data-i18n="profileName">环境名称</span>
+          <input id="cr-name" class="input" required placeholder="例如 us-research-01" data-i18n-placeholder="namePlaceholder" />
+        </label>
+        <label class="full">
+          <span data-i18n="seed">确定性种子</span>
+          <div class="seed-row">
+            <input id="cr-seed" class="input" placeholder="留空则自动生成" data-i18n-placeholder="seedPlaceholder" />
+            <button type="button" id="btn-random-seed" class="btn btn-outline btn-sm" data-i18n="randomSeed">随机生成种子</button>
+          </div>
         </label>
         <label>
-          <span>Deterministic Seed</span>
-          <input id="cr-seed" class="input" placeholder="auto-generated if empty" />
-        </label>
-        <label>
-          <span>Target OS</span>
+          <span data-i18n="targetOs">目标系统</span>
           <select id="cr-os" class="input">
             <option value="windows">Windows</option>
             <option value="macos">macOS</option>
@@ -197,48 +211,49 @@
           </select>
         </label>
         <label>
-          <span>Timezone</span>
+          <span data-i18n="timezone">时区</span>
           <input id="cr-tz" class="input" placeholder="America/New_York" value="America/New_York" />
         </label>
         <label>
-          <span>Locale</span>
+          <span data-i18n="locale">语言区域</span>
           <input id="cr-locale" class="input" placeholder="en-US" value="en-US" />
         </label>
         <label class="full">
-          <span>Engine Adapter</span>
+          <span data-i18n="engineAdapter">浏览器引擎</span>
           <select id="cr-engine" class="input">
             <option value="camoucat">Camoucat (Firefox, MPL-2.0 — x64 &amp; ARM64)</option>
             <option value="clearcote">Clearcote (Chromium, BSD-3-Clause — x64 &amp; ARM64)</option>
           </select>
         </label>
         <div class="form-actions full">
-          <button type="button" id="btn-cancel-modal" class="btn btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-primary">Create Profile</button>
+          <button type="button" id="btn-cancel-modal" class="btn btn-ghost" data-i18n="cancel">取消</button>
+          <button type="submit" class="btn btn-primary" data-i18n="createProfile">创建环境</button>
         </div>
       </form>
     </div>
   </div>
 
-
   <!-- Token Auth Modal -->
   <div id="auth-modal-backdrop" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <div class="modal-header">
-        <h3>API Token Required</h3>
+        <h3 id="auth-title" data-i18n="authTitle">输入访问令牌 (Token)</h3>
       </div>
+      <p class="auth-hint" data-i18n-html="authHint">请输入服务器上 <code>/opt/persona-forge/.env</code> 文件中的 <code>PERSONA_FORGE_TOKEN</code>。登录后令牌仅保存在浏览器的 HttpOnly 会话 Cookie 中。</p>
       <form id="auth-form" class="form-grid">
         <label class="full">
-          <span>Enter PERSONA_FORGE_TOKEN (stored in HttpOnly session cookie)</span>
-          <input id="auth-token-input" class="input" type="password" required autocomplete="current-password" placeholder="Paste API token..." />
+          <span data-i18n="authLabel">访问令牌</span>
+          <input id="auth-token-input" class="input" type="password" required autocomplete="current-password" placeholder="粘贴访问令牌…" data-i18n-placeholder="authPlaceholder" />
         </label>
+        <div id="auth-error" class="auth-error full hidden" role="alert"></div>
         <div class="form-actions full">
-          <button type="submit" class="btn btn-primary">Sign In</button>
+          <button type="submit" class="btn btn-primary" data-i18n="login">登录</button>
         </div>
       </form>
     </div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=0.2.2"></script>
 </body>
 </html>

@@ -114,12 +114,24 @@ def create_app(config: AppConfig) -> FastAPI:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized: valid API token required"})
         return await call_next(request)
 
+    @app.middleware("http")
+    async def ui_cache_headers(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/static/"):
+            # Force revalidation so browsers and CDN edges never serve a stale Web UI build.
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)
     async def index():
-        return FileResponse(str(STATIC_DIR / "index.html"))
+        return FileResponse(
+            str(STATIC_DIR / "index.html"),
+            headers={"Cache-Control": "no-cache, must-revalidate"},
+        )
 
     @app.post("/api/auth/session")
     async def create_auth_session(req: AuthSessionRequest, request: Request, response: Response) -> dict[str, Any]:

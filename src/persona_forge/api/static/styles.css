@@ -21,7 +21,7 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", Inter, Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
   font-size: 14px;
@@ -174,3 +174,24 @@ body {
 
 .toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 13px; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.2); z-index: 60; }
 .hidden { display: none !important; }
+
+.lang-toggle { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 999px; padding: 2px 6px; background: var(--surface-subtle); }
+.lang-btn { border: none; background: transparent; font-size: 12px; font-weight: 600; color: var(--text-muted); cursor: pointer; padding: 2px 6px; border-radius: 999px; }
+.lang-btn.active { background: var(--primary); color: #fff; }
+.lang-sep { color: #cbd5e1; font-size: 12px; }
+
+.guide-state { padding: 28px 26px 30px; text-align: left; }
+.guide-state .empty-title { font-size: 16px; margin-bottom: 14px; text-align: left; }
+.guide-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; }
+.guide-list li { font-size: 13px; color: #334155; line-height: 1.65; padding-left: 4px; }
+.guide-list li::marker { color: var(--primary); font-weight: 700; }
+.guide-list b { color: var(--text); }
+.guide-list code, .auth-hint code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+
+.seed-row { display: flex; gap: 8px; align-items: center; }
+.seed-row .input { flex: 1; }
+.seed-row .btn { white-space: nowrap; }
+
+.auth-modal { border-top: 4px solid var(--primary); }
+.auth-hint { font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px; line-height: 1.6; }
+.auth-error { font-size: 12.5px; color: var(--crimson); background: var(--crimson-bg); border: 1px solid #fecaca; border-radius: 7px; padding: 7px 10px; }
